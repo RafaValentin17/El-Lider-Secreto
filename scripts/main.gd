@@ -44,6 +44,8 @@ var online_create := true
 var online_last: Dictionary = {}
 var online_role_seen := false
 var online_role_pending := false
+var online_sig := ""          # último estado pintado; si llega igual, no se reconstruye
+var online_waiting: Variant = null  # estado recibido mientras se arrastra una carta
 var online_spun := false
 var online_url_edit: LineEdit
 var online_name_edit: LineEdit
@@ -988,11 +990,17 @@ func _on_online_state(d: Dictionary) -> void:
 		return
 	if online_role_pending:
 		return
+	if JSON.stringify(d) == online_sig:
+		return
+	if _has_drag(box):
+		online_waiting = d
+		return
 	_render_online_board()
 
 
 func _show_lobby(d: Dictionary) -> void:
 	online_spun = false
+	online_sig = ""
 	_clear(true)
 	_begin_panel(NAVY)
 	_lbl("Sala %s" % d.get("code", ""), 36, GOLD)
@@ -1012,6 +1020,7 @@ func _show_lobby(d: Dictionary) -> void:
 
 func _show_online_role(d: Dictionary) -> void:
 	online_role_pending = true
+	online_sig = ""
 	_clear(true)
 	_begin_panel(NAVY)
 	_lbl("Tu sobre secreto", 26, GOLD)
@@ -1061,17 +1070,33 @@ func _online_pick(idx: int, action: String) -> void:
 
 func _hand_cards(hand: Array, sz: Vector2) -> Array:
 	var res: Array = []
+	# Ancho disponible en unidades del contenido (el contenido se escala para caber).
+	var avail := (get_viewport_rect().size.x - 40.0) / maxf(box.scale.x, 0.01)
+	var n := maxi(hand.size(), 1)
+	var w := minf(sz.x, (avail - 12.0 * n) / n)
+	var csz := Vector2(w, w * sz.y / sz.x)
 	for k in hand:
 		var c := SwipeCard.new()
-		c.setup(String(k), false, sz)
+		c.setup(String(k), false, csz)
 		res.append(c)
 	return res
+
+
+## Indica si alguna carta de la pantalla se está arrastrando (para no reconstruirla a mitad).
+func _has_drag(n: Node) -> bool:
+	if n is SwipeCard and (n as SwipeCard).dragging:
+		return true
+	for ch in n.get_children():
+		if _has_drag(ch):
+			return true
+	return false
 
 
 func _render_online_board() -> void:
 	var d: Dictionary = online_last
 	if d.is_empty():
 		return
+	online_sig = JSON.stringify(d)
 	var pub: Dictionary = d["public"]
 	var names: Array = pub["names"]
 	var alive: Array = pub["alive"]
@@ -1260,6 +1285,10 @@ func _update_sound_btn() -> void:
 
 ## Sin scroll: si el contenido no cabe, se reduce para que quepa entero en la pantalla.
 func _process(_delta: float) -> void:
+	if online_waiting != null and not _has_drag(box):
+		var w: Dictionary = online_waiting
+		online_waiting = null
+		_on_online_state(w)
 	var vp := get_viewport_rect().size
 	var need := box.get_combined_minimum_size()
 	if need.y <= 0.0:

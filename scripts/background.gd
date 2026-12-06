@@ -13,8 +13,16 @@ func _ready() -> void:
 		stars.append({"p": Vector2(randf(), randf()), "s": randf_range(0.6, 2.2), "v": randf_range(0.3, 1.0)})
 
 
+var _acc := 0.0
+
+
+## Se redibuja a unos 20 fps: el degradado y el entramado son estáticos y así el móvil va más fluido.
 func _process(delta: float) -> void:
-	t += delta
+	_acc += delta
+	if _acc < 0.05:
+		return
+	t += _acc
+	_acc = 0.0
 	queue_redraw()
 
 
