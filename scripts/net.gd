@@ -6,6 +6,16 @@ signal state_changed(data: Dictionary)
 signal error_msg(text: String)
 signal connected_ok
 signal connect_failed
+## Identifica la "jugada" en curso: cambia cuando el servidor avanza, no con cada voto.
+static func round_key(d: Dictionary) -> String:
+	var p: Dictionary = d["public"]
+	return "%s|%d|%d|%d|%d|%d|%d|%d|%d" % [p["phase"], p["president"], p["chancellor"], int(d.get("nominee", -1)),
+		p["enacted_l"], p["enacted_f"], p["tracker"], p["draw"], p["discard"]]
+
+
+## Ganchos para las pruebas: cada vista o error que el servidor envía (con o sin red).
+signal view_sent(peer: int, data: Dictionary)
+signal error_sent(peer: int, text: String)
 
 const MIN_PLAYERS := 5
 const MAX_PLAYERS := 10
@@ -79,7 +89,26 @@ func start_server(port: int) -> void:
 
 @rpc("any_peer", "reliable")
 func c_create(player_name: String) -> void:
-	var peer := multiplayer.get_remote_sender_id()
+	handle_create(multiplayer.get_remote_sender_id(), player_name)
+
+
+@rpc("any_peer", "reliable")
+func c_join(code: String, player_name: String) -> void:
+	handle_join(multiplayer.get_remote_sender_id(), code, player_name)
+
+
+@rpc("any_peer", "reliable")
+func c_start() -> void:
+	handle_start(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "reliable")
+func c_act(action: String, arg: int) -> void:
+	handle_act(multiplayer.get_remote_sender_id(), action, arg)
+
+
+# La lógica de servidor va en estas funciones (sin red) para poder probarla.
+func handle_create(peer: int, player_name: String) -> void:
 	if peer_room.has(peer):
 		_err(peer, "Ya estás en una sala.")
 		return
@@ -88,9 +117,7 @@ func c_create(player_name: String) -> void:
 	_seat(code, peer, player_name)
 
 
-@rpc("any_peer", "reliable")
-func c_join(code: String, player_name: String) -> void:
-	var peer := multiplayer.get_remote_sender_id()
+func handle_join(peer: int, code: String, player_name: String) -> void:
 	code = code.strip_edges().to_upper()
 	if peer_room.has(peer):
 		_err(peer, "Ya estás en una sala.")
@@ -108,9 +135,7 @@ func c_join(code: String, player_name: String) -> void:
 	_seat(code, peer, player_name)
 
 
-@rpc("any_peer", "reliable")
-func c_start() -> void:
-	var peer := multiplayer.get_remote_sender_id()
+func handle_start(peer: int) -> void:
 	if not peer_room.has(peer):
 		return
 	var code: String = peer_room[peer]
@@ -129,9 +154,7 @@ func c_start() -> void:
 	_push(code)
 
 
-@rpc("any_peer", "reliable")
-func c_act(action: String, arg: int) -> void:
-	var peer := multiplayer.get_remote_sender_id()
+func handle_act(peer: int, action: String, arg: int) -> void:
 	if not peer_room.has(peer):
 		return
 	var code: String = peer_room[peer]
@@ -185,7 +208,8 @@ func _apply(r: Dictionary, g: GameLogic, seat: int, action: String, arg: int) ->
 				return false
 			g.veto_answer(arg == 1)
 		"investigate":
-			if g.phase != "exec" or g.pending_power != "investigate" or seat != g.president:
+			# Una sola investigación por poder: después solo cabe "power_done".
+			if g.phase != "exec" or g.pending_power != "investigate" or seat != g.president or priv.has(seat):
 				return false
 			if not _targets(g).has(arg):
 				return false
@@ -282,13 +306,21 @@ func _push(code: String) -> void:
 	var seats: Array = r["seats"]
 	for i in seats.size():
 		var peer: int = seats[i]
-		if peer in multiplayer.get_peers():
-			rpc_id(peer, "s_state", _view(code, i))
+		var v := _view(code, i)
+		view_sent.emit(peer, v)
+		if _online(peer):
+			rpc_id(peer, "s_state", v)
 
 
 func _err(peer: int, text: String) -> void:
-	if peer in multiplayer.get_peers():
+	error_sent.emit(peer, text)
+	if _online(peer):
 		rpc_id(peer, "s_error", text)
+
+
+## Sin red activa (pruebas en memoria) no hay a quién enviar nada.
+func _online(peer: int) -> bool:
+	return multiplayer != null and multiplayer.has_multiplayer_peer() and peer in multiplayer.get_peers()
 
 
 func _seat(code: String, peer: int, player_name: String) -> void:

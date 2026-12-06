@@ -46,6 +46,7 @@ var online_role_seen := false
 var online_role_pending := false
 var online_sig := ""          # último estado pintado; si llega igual, no se reconstruye
 var online_waiting: Variant = null  # estado recibido mientras se arrastra una carta
+var online_sent_key := ""  # jugada en la que este móvil ya envió su acción
 var online_spun := false
 var online_url_edit: LineEdit
 var online_name_edit: LineEdit
@@ -98,7 +99,7 @@ func _ready() -> void:
 	net.name = "Net"
 	add_child(net)
 	net.state_changed.connect(_on_online_state)
-	net.error_msg.connect(_toast)
+	net.error_msg.connect(_on_online_error)
 	net.connected_ok.connect(_on_connected)
 	net.connect_failed.connect(_on_connect_failed)
 	var port := OS.get_environment("PORT")
@@ -1046,6 +1047,12 @@ func _show_online_role(d: Dictionary) -> void:
 	_btn("Ocultar y empezar", _online_role_done, GREY)
 
 
+## Si el servidor rechaza una acción, el móvil vuelve a ofrecer las opciones.
+func _on_online_error(text: String) -> void:
+	online_sent_key = ""
+	_toast(text)
+
+
 func _online_spun_done(_idx: int, _who: String) -> void:
 	online_spun = true
 	_render_online_board()
@@ -1057,11 +1064,13 @@ func _online_role_done() -> void:
 
 
 func _online_act(action: String, arg: int) -> void:
+	online_sent_key = Net.round_key(online_last)
 	net.act(action, arg)
 
 
 ## Las cartas de ¡Ja!/¡Nein! y de la mano llegan con idx y la acción ya bindeada.
 func _online_pick(idx: int, action: String) -> void:
+	online_sent_key = Net.round_key(online_last)
 	if action == "vote":
 		net.act("vote", 1 if idx == 0 else 0)
 	else:
@@ -1167,6 +1176,11 @@ func _render_online_board() -> void:
 		panel.add_child(t)
 		grid.add_child(panel)
 
+	# Si ya enviamos nuestra acción en esta jugada, no volvemos a ofrecer las cartas
+	# (un estado que llega antes que nuestra acción las haría reaparecer).
+	if online_sent_key == Net.round_key(d) and phase != "exec":
+		_lbl("Enviado. Esperando a los demás...", 18, MUTED)
+		return
 	var alive_seat: bool = alive[seat]
 	match phase:
 		"nominate":
